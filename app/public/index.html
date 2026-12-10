@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskBoard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>TaskBoard</h1>
+      <p id="stats">Ładowanie…</p>
+    </header>
+
+    <form id="new-task">
+      <input id="title" placeholder="Nowe zadanie…" required maxlength="200">
+      <select id="priority">
+        <option value="niski">niski</option>
+        <option value="średni" selected>średni</option>
+        <option value="wysoki">wysoki</option>
+      </select>
+      <button type="submit">Dodaj</button>
+    </form>
+
+    <ul id="tasks"></ul>
+    <footer id="health"></footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

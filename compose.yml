@@ -1,0 +1,126 @@
+name: taskboard
+
+# Wspólne ustawienia bazy Zabbixa (wartości domyślne można nadpisać w pliku .env)
+x-zabbix-db-env: &zabbix-db-env
+  DB_SERVER_HOST: zabbix-db
+  POSTGRES_USER: ${ZBX_DB_USER:-zabbix}
+  POSTGRES_PASSWORD: ${ZBX_DB_PASSWORD:-zabbix_pass}
+  POSTGRES_DB: ${ZBX_DB_NAME:-zabbix}
+
+services:
+  # ---------- Komponent 1: reverse proxy ----------
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${APP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [frontend]
+    restart: unless-stopped
+
+  # ---------- Komponent 2: aplikacja Node.js (2 repliki) ----------
+  app:
+    build: ./app
+    image: taskboard-app:1.0
+    environment:
+      MONGO_URL: mongodb://mongo:27017/taskboard
+      PORT: 3000
+    deploy:
+      replicas: 2
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks: [frontend, backend]
+    restart: unless-stopped
+
+  # ---------- Komponent 3: baza danych ----------
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks: [backend]
+    restart: unless-stopped
+
+  # ---------- Komponent 4: Zabbix (baza + server + web + agent) ----------
+  zabbix-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${ZBX_DB_USER:-zabbix}
+      POSTGRES_PASSWORD: ${ZBX_DB_PASSWORD:-zabbix_pass}
+      POSTGRES_DB: ${ZBX_DB_NAME:-zabbix}
+    volumes:
+      - zabbix-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [monitoring]
+    restart: unless-stopped
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    environment:
+      <<: *zabbix-db-env
+      ZBX_STARTHTTPPOLLERS: 2
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+    # Server musi widzieć nginx (frontend) i MongoDB (backend), żeby je sprawdzać
+    networks: [monitoring, frontend, backend]
+    restart: unless-stopped
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    environment:
+      <<: *zabbix-db-env
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: Europe/Warsaw
+    ports:
+      - "${ZABBIX_PORT:-8081}:8080"
+    depends_on:
+      - zabbix-server
+    networks: [monitoring]
+    restart: unless-stopped
+
+  zabbix-agent:
+    image: zabbix/zabbix-agent2:alpine-7.0-latest
+    # root jest potrzebny do odczytu gniazda Dockera (plugin Docker w agencie 2)
+    user: root
+    environment:
+      ZBX_HOSTNAME: TaskBoard
+      ZBX_SERVER_HOST: zabbix-server
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - zabbix-server
+    networks: [monitoring]
+    restart: unless-stopped
+
+  # Jednorazowa konfiguracja Zabbixa przez API (host, scenariusz web, wyzwalacze)
+  zabbix-init:
+    build: ./zabbix-init
+    environment:
+      ZBX_API_URL: http://zabbix-web:8080/api_jsonrpc.php
+    depends_on:
+      - zabbix-web
+    networks: [monitoring]
+    restart: "no"
+
+networks:
+  frontend:
+  backend:
+  monitoring:
+
+volumes:
+  mongo-data:
+  zabbix-db-data:
